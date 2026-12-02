@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Document Tracking (ODTS) — DAR Pangasinan</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Roboto+Slab:wght@600;700&family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500;700&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" crossorigin></script>
+<script src="qrcode-generator.js"></script>
+<style>
+  :root {
+    --green: #0E4D2B; --green-2: #16653b; --gold: #D4A017; --cream: #F8F7ED; --paper: #FFFFFF;
+    --line: #DCE6D6; --muted: #5B6B57; --red: #B42318; --amber: #B54708; --blue: #175CD3;
+    --radius: 8px;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body { font: 14px/1.45 'IBM Plex Sans', system-ui, sans-serif; color: var(--green); background: var(--cream); }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  a { color: var(--blue); }
+  .mono { font-family: 'IBM Plex Mono', ui-monospace, monospace; }
+  .hidden { display: none !important; }
+  .muted { color: var(--muted); }
+  .small { font-size: 12px; }
+
+  /* Header */
+  .top { display: flex; align-items: center; gap: 12px; padding: 12px 18px; background: var(--paper); border-bottom: 2px solid var(--green); flex-wrap: wrap; }
+  .top img { width: 38px; height: 38px; }
+  .top h1 { font: 700 18px 'Roboto Slab', serif; margin: 0; }
+  .top .sub { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  .top .spacer { flex: 1; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 999px; background: #fff; font-size: 12px; white-space: nowrap; }
+  .chip.ok { border-color: #A6D4B4; background: #EEF8F0; }
+  .chip.warn { border-color: #F2C879; background: #FFF8E6; color: var(--amber); }
+  .chip button { border: 0; background: none; padding: 0; color: var(--blue); text-decoration: underline; }
+
+  /* Tabs */
+  .tabs { display: flex; gap: 4px; padding: 8px 14px 0; background: var(--paper); border-bottom: 1px solid var(--line); overflow-x: auto; }
+  .tab { border: 0; background: none; padding: 10px 12px; border-bottom: 3px solid transparent; font-weight: 600; color: var(--muted); white-space: nowrap; }
+  .tab[aria-selected="true"] { color: var(--green); border-bottom-color: var(--gold); }
+  .badge { display: inline-block; min-width: 18px; padding: 0 6px; margin-left: 4px; border-radius: 999px; background: var(--red); color: #fff; font-size: 11px; line-height: 18px; text-align: center; }
+
+  main { padding: 16px 18px 60px; max-width: 1200px; margin: 0 auto; }
+  .panel { background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; margin-bottom: 14px; }
+  .panel h2 { font: 700 16px 'Roboto Slab', serif; margin: 0 0 12px; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: end; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+  .grid .wide { grid-column: 1 / -1; }
+  label { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 4px; }
+  input[type=text], input[type=email], input[type=password], input[type=url], input[type=date], input[type=search], select, textarea {
+    width: 100%; padding: 9px 10px; border: 1px solid #BACABC; border-radius: 6px; background: #fff; }
+  textarea { min-height: 70px; resize: vertical; }
+  input:focus, select:focus, textarea:focus, button:focus-visible { outline: 2px solid var(--gold); outline-offset: 1px; }
+  .req::after { content: ' *'; color: var(--red); }
+
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 9px 14px; border-radius: 6px; border: 1px solid var(--green); background: #fff; color: var(--green); font-weight: 600; }
+  .btn.primary { background: var(--green); color: #F5F0D8; }
+  .btn.gold { background: var(--gold); border-color: var(--gold); color: #1d1600; }
+  .btn.danger { border-color: var(--red); color: var(--red); }
+  .btn.sm { padding: 5px 9px; font-size: 12px; }
+  .btn:hover:not(:disabled) { filter: brightness(.95); }
+
+  /* Tables */
+  .table-wrap { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; }
+  th { text-align: left; font-size: 10.5px; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); padding: 6px 8px; border-bottom: 1.5px solid var(--green); white-space: nowrap; }
+  td { padding: 9px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  tr.clickable { cursor: pointer; }
+  tr.clickable:hover { background: #F2F5EC; }
+  .empty { padding: 22px; text-align: center; color: var(--muted); }
+
+  .status { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 600; white-space: nowrap; background: #EEF2EC; }
+  .s-registered { background: #EEF2EC; color: #344054; }
+  .s-in_transit { background: #FFF4E5; color: var(--amber); }
+  .s-received { background: #EAF2FF; color: var(--blue); }
+  .s-under_review { background: #F4EBFF; color: #6941C6; }
+  .s-returned_for_revision { background: #FEF3F2; color: var(--red); }
+  .s-approved { background: #ECFDF3; color: #027A48; }
+  .s-completed { background: #E7EFE9; color: var(--green); }
+  .prio { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }
+  .p-urgent { color: var(--red); } .p-high { color: var(--amber); } .p-normal { color: var(--muted); } .p-low { color: #98A2B3; }
+
+  /* Incoming cards */
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
+  .card { border: 1px solid var(--line); border-left: 4px solid var(--gold); border-radius: var(--radius); padding: 12px; background: #fff; }
+  .card.urgent { border-left-color: var(--red); }
+  .card h3 { margin: 4px 0 6px; font-size: 15px; }
+  .card .actions { display: flex; gap: 8px; margin-top: 10px; }
+
+  /* Document view + timeline */
+  .doc-head { display: flex; gap: 16px; flex-wrap: wrap; align-items: flex-start; }
+  .doc-head .info { flex: 1; min-width: 240px; }
+  .doc-head .qr svg { width: 128px; height: 128px; display: block; }
+  .doc-title { font: 700 20px 'Roboto Slab', serif; margin: 4px 0; }
+  .kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin-top: 8px; font-size: 13px; }
+  .kv dt { color: var(--muted); } .kv dd { margin: 0; }
+  .holder-box { margin-top: 10px; padding: 10px 12px; background: #F6F8F1; border-radius: 6px; }
+  .doc-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+  .timeline { list-style: none; margin: 0; padding: 0 0 0 18px; border-left: 2px solid var(--line); }
+  .timeline li { position: relative; padding: 0 0 16px 14px; }
+  .timeline li::before { content: ''; position: absolute; left: -26px; top: 3px; width: 14px; height: 14px; border-radius: 50%; background: #fff; border: 3px solid var(--green); }
+  .timeline li.forwarded::before { border-color: var(--amber); }
+  .timeline li.received::before { border-color: var(--blue); background: var(--blue); }
+  .timeline li.recalled::before { border-color: var(--red); }
+  .timeline li.current::before { box-shadow: 0 0 0 4px rgba(212,160,23,.35); }
+  .timeline .when { font-size: 12px; color: var(--muted); }
+  .timeline .what { font-weight: 600; }
+  .timeline .remarks { margin-top: 3px; padding: 6px 8px; background: #F8F7ED; border-radius: 4px; font-size: 13px; white-space: pre-wrap; }
+  .tag { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 4px; background: #EEF2EC; margin-left: 6px; }
+  .tag.signed { background: #ECFDF3; color: #027A48; }
+  .stats { display: flex; gap: 10px; flex-wrap: wrap; margin: 6px 0 14px; }
+  .stat { padding: 8px 12px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+  .stat b { display: block; font-size: 16px; }
+
+  /* Modal */
+  .modal-bg { position: fixed; inset: 0; background: rgba(14,32,20,.45); display: flex; align-items: flex-start; justify-content: center; padding: 6vh 12px; z-index: 50; overflow-y: auto; }
+  .modal { background: #fff; border-radius: 10px; width: 100%; max-width: 520px; padding: 18px; box-shadow: 0 20px 50px rgba(0,0,0,.25); }
+  .modal h2 { font: 700 17px 'Roboto Slab', serif; margin: 0 0 4px; }
+  .modal .foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+  .modal .field { margin-top: 10px; }
+  .pin-input { letter-spacing: .6em; font-size: 22px !important; text-align: center; font-family: 'IBM Plex Mono', monospace; }
+  .note { padding: 8px 10px; border-radius: 6px; background: #FFF8E6; color: #7A4A00; font-size: 12.5px; margin-top: 10px; }
+  .note.info { background: #EEF4FF; color: #1D3F8C; }
+
+  .toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); padding: 10px 16px; border-radius: 8px; background: var(--green); color: #fff; z-index: 80; max-width: 90vw; box-shadow: 0 8px 24px rgba(0,0,0,.2); }
+  .toast.error { background: var(--red); }
+  #scan-video { width: 100%; border-radius: 8px; background: #000; }
+
+  /* Login / gate */
+  .gate { max-width: 420px; margin: 8vh auto; }
+
+  /* Print slip: only this prints */
+  #print-slip { display: none; }
+  @media print {
+    body * { visibility: hidden; }
+    #print-slip, #print-slip * { visibility: visible; }
+    #print-slip { display: block; position: absolute; left: 0; top: 0; width: 90mm; padding: 6mm; border: 1px dashed #333; color: #000; font-family: Arial, sans-serif; }
+    #print-slip svg { width: 40mm; height: 40mm; }
+  }
+  @media (max-width: 640px) {
+    main { padding: 12px 10px 60px; }
+    .top { padding: 10px 12px; }
+    .top h1 { font-size: 16px; }
+    .hide-sm { display: none; }
+    .modal { padding: 14px; }
+  }
+</style>
+</head>
+<body>
+<header class="top">
+  <img src="assets/dar-logo.png" alt="DAR logo" onerror="this.remove()">
+  <div>
+    <h1>Document Tracking (ODTS)</h1>
+    <div class="sub">PBDD · DAR Pangasinan</div>
+  </div>
+  <div class="spacer"></div>
+  <span id="folder-chip" class="chip hidden"></span>
+  <span id="user-chip" class="chip hidden"></span>
+  <button id="btn-pin" class="btn sm hidden" type="button"><i class="fa-solid fa-key"></i> My PIN</button>
+  <button id="btn-signout" class="btn sm hidden" type="button">Sign out</button>
+</header>
+
+<nav id="tabs" class="tabs hidden" role="tablist" aria-label="ODTS sections">
+  <button class="tab" role="tab" data-view="incoming">Incoming<span id="incoming-badge" class="badge hidden">0</span></button>
+  <button class="tab" role="tab" data-view="desk">My Desk</button>
+  <button class="tab" role="tab" data-view="all">All Documents</button>
+  <button class="tab" role="tab" data-view="track">Track</button>
+  <button class="tab hidden" role="tab" data-view="register" id="tab-register"><i class="fa-solid fa-plus"></i> Register</button>
+  <button class="tab hidden" role="tab" data-view="admin" id="tab-admin">Admin</button>
+</nav>
+
+<main id="app">
+  <div class="empty" id="boot">Loading…</div>
+
+  <!-- Sign-in (only when opened outside IMIS without a session, e.g. from a QR scan) -->
+  <section id="view-login" class="gate hidden">
+    <div class="panel">
+      <h2>Sign in to ODTS</h2>
+      <form id="login-form">
+        <div class="field"><label for="login-email">Email</label><input id="login-email" type="email" autocomplete="username" required></div>
+        <div class="field" style="margin-top:10px"><label for="login-password">Password</label><input id="login-password" type="password" autocomplete="current-password" required></div>
+        <div class="row" style="margin-top:14px"><button class="btn primary" type="submit">Sign in</button></div>
+      </form>
+      <p class="muted small">Use the same account as the Infrastructure Monitoring System.</p>
+    </div>
+  </section>
+
+  <section id="view-gate" class="gate hidden">
+    <div class="panel">
+      <h2>No ODTS access yet</h2>
+      <p>Your login <b id="gate-email"></b> is not registered in ODTS.</p>
+      <p class="muted">Ask the ODTS administrator to add this email with your office and role, then reload this page.</p>
+    </div>
+  </section>
+
+  <section id="view-incoming" class="hidden">
+    <div class="panel">
+      <div class="row" style="justify-content:space-between;align-items:center">
+        <h2 style="margin:0">Incoming — waiting for you to receive</h2>
+        <div class="row">
+          <button class="btn sm hidden" id="btn-scan" type="button"><i class="fa-solid fa-qrcode"></i> Scan QR</button>
+          <button class="btn sm" data-action="refresh" type="button"><i class="fa-solid fa-rotate"></i> Refresh</button>
+        </div>
+      </div>
+      <div id="incoming-list" class="cards" style="margin-top:12px"></div>
+    </div>
+  </section>
+
+  <section id="view-desk" class="hidden">
+    <div class="panel">
+      <h2>On my desk</h2>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Tracking No.</th><th>Title</th><th class="hide-sm">Type</th><th>Status</th><th class="hide-sm">Priority</th><th>At my desk</th></tr></thead>
+        <tbody id="desk-body"></tbody>
+      </table></div>
+    </div>
+    <div class="panel">
+      <h2>Sent — waiting to be received</h2>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Tracking No.</th><th>Title</th><th>Sent to</th><th>In transit for</th></tr></thead>
+        <tbody id="sent-body"></tbody>
+      </table></div>
+    </div>
+  </section>
+
+  <section id="view-all" class="hidden">
+    <div class="panel">
+      <div class="row">
+        <div style="flex:2;min-width:200px"><label for="f-search">Search</label><input id="f-search" type="search" placeholder="Tracking no., title, origin"></div>
+        <div style="flex:1;min-width:140px"><label for="f-status">Status</label><select id="f-status"><option value="">All</option></select></div>
+        <div style="flex:1;min-width:140px"><label for="f-type">Type</label><select id="f-type"><option value="">All</option></select></div>
+        <div style="flex:1;min-width:110px"><label for="f-year">Year</label><select id="f-year"><option value="">All</option></select></div>
+        <button class="btn" id="btn-export" type="button"><i class="fa-solid fa-file-csv"></i> Export CSV</button>
+      </div>
+      <p class="muted small" id="all-count"></p>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Tracking No.</th><th>Registered</th><th>Title</th><th class="hide-sm">Type</th><th class="hide-sm">Origin</th><th>Status</th><th class="hide-sm">Current holder</th></tr></thead>
+        <tbody id="all-body"></tbody>
+      </table></div>
+    </div>
+  </section>
+
+  <section id="view-track" class="hidden">
+    <div class="panel">
+      <form id="track-form" class="row">
+        <div style="flex:1;min-width:220px"><label for="track-input">Tracking number</label>
+          <input id="track-input" type="text" class="mono" placeholder="DOC-2026-0001" autocomplete="off" autocapitalize="characters"></div>
+        <button class="btn primary" type="submit"><i class="fa-solid fa-magnifying-glass"></i> Track</button>
+      </form>
+    </div>
+    <div id="doc-view"></div>
+  </section>
+
+  <section id="view-register" class="hidden">
+    <form id="register-form" class="panel">
+      <h2>Register a document</h2>
+      <div class="grid">
+        <div><label for="r-type" class="req">Document type</label><select id="r-type" required></select></div>
+        <div><label for="r-priority">Priority</label>
+          <select id="r-priority"><option value="normal">Normal</option><option value="high">High</option><option value="urgent">Urgent</option><option value="low">Low</option></select></div>
+        <div class="wide"><label for="r-title" class="req">Title</label><input id="r-title" type="text" maxlength="300" required></div>
+        <div class="wide"><label for="r-subject">Subject / description</label><textarea id="r-subject" maxlength="2000"></textarea></div>
+        <div><label for="r-origin" class="req">Sender / origin</label><input id="r-origin" type="text" maxlength="200" list="origin-list" required placeholder="e.g. LGU Tayug, DAR RO1"><datalist id="origin-list"></datalist></div>
+        <div><label for="r-origin-dept">Origin office (if internal)</label><select id="r-origin-dept"><option value="">External</option></select></div>
+        <div><label for="r-due">Due date</label><input id="r-due" type="date"></div>
+        <div class="wide"><label for="r-remarks">Remarks</label><input id="r-remarks" type="text" maxlength="2000"></div>
+        <div class="wide" id="r-file-box">
+          <label for="r-file">Attachment (optional)</label>
+          <input id="r-file" type="file" accept="application/pdf,image/*,.doc,.docx,.xls,.xlsx">
+          <div class="muted small" id="r-file-hint"></div>
+        </div>
+        <div class="wide"><label for="r-link">…or Google Drive / shared link (optional)</label><input id="r-link" type="url" placeholder="https://drive.google.com/…"></div>
+      </div>
+      <div class="row" style="margin-top:14px"><button class="btn primary" type="submit" id="r-submit"><i class="fa-solid fa-floppy-disk"></i> Register &amp; generate QR</button></div>
+    </form>
+    <div id="register-result"></div>
+  </section>
+
+  <section id="view-admin" class="hidden">
+    <div class="panel">
+      <h2>Users</h2>
+      <form id="user-form" class="grid">
+        <div><label for="u-email" class="req">Login email</label><input id="u-email" type="email" required></div>
+        <div><label for="u-name" class="req">Full name</label><input id="u-name" type="text" required></div>
+        <div><label for="u-dept" class="req">Office</label><select id="u-dept" required></select></div>
+        <div><label for="u-role" class="req">Role</label>
+          <select id="u-role"><option value="staff">Staff</option><option value="division_chief">Division Chief</option><option value="records_officer">Records Officer</option><option value="admin">Admin</option></select></div>
+        <div><label for="u-position">Position</label><input id="u-position" type="text"></div>
+        <div><label for="u-active">Status</label><select id="u-active"><option value="true">Active</option><option value="false">Inactive</option></select></div>
+        <div class="wide"><button class="btn primary" type="submit">Save user</button>
+          <span class="muted small">The person must first create a login in the IMIS sign-in page.</span></div>
+      </form>
+      <div class="table-wrap" style="margin-top:12px"><table>
+        <thead><tr><th>Name</th><th>Email</th><th>Office</th><th>Role</th><th>Status</th><th></th></tr></thead>
+        <tbody id="users-body"></tbody>
+      </table></div>
+    </div>
+    <div class="grid">
+      <div class="panel">
+        <h2>Offices</h2>
+        <form id="dept-form" class="row">
+          <div style="width:110px"><label for="d-code" class="req">Code</label><input id="d-code" type="text" required maxlength="15" placeholder="PBDD"></div>
+          <div style="flex:1;min-width:160px"><label for="d-name" class="req">Name</label><input id="d-name" type="text" required></div>
+          <button class="btn" type="submit">Add</button>
+        </form>
+        <ul id="dept-list" class="small"></ul>
+      </div>
+      <div class="panel">
+        <h2>Document types</h2>
+        <form id="type-form" class="row">
+          <div style="width:110px"><label for="t-code" class="req">Code</label><input id="t-code" type="text" required maxlength="10" placeholder="TO"></div>
+          <div style="flex:1;min-width:160px"><label for="t-name" class="req">Name</label><input id="t-name" type="text" required></div>
+          <button class="btn" type="submit">Add</button>
+        </form>
+        <ul id="type-list" class="small"></ul>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div id="print-slip" aria-hidden="true"></div>
+<div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+<script src="odts.js"></script>
+</body>
+</html>
