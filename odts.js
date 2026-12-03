@@ -22,10 +22,10 @@
   };
   const ROLE = { admin: 'Admin', records_officer: 'Records Officer', division_chief: 'Division Chief', staff: 'Staff' };
   const DOC_COLS = 'id,tracking_no,title,subject,document_type_id,origin,origin_department_id,priority,status,' +
-    'current_holder_id,current_department_id,open_forward_id,due_date,registered_by,registered_at,updated_at,version';
+    'current_holder_id,current_department_id,open_forward_id,due_date,registered_by,registered_at,updated_at,version,external_holder';
   const TIMELINE_COLS = 'id,action,from_status,to_status,purpose,created_at,actor_id,actor_name,from_user_id,' +
     'from_user_name,from_department,to_user_id,to_user_name,to_department,from_department_id,to_department_id,' +
-    'forward_log_id,remarks,via,signed_off,ack_hash';
+    'forward_log_id,remarks,via,signed_off,ack_hash,to_external,received_by_name,external_received_at,ack_method';
   const IN_FRAME = window.self !== window.top;
   const FOLDER_API = typeof window.showDirectoryPicker === 'function';
 
@@ -179,8 +179,10 @@
     await initFolder();
 
     await Promise.all([loadDocs(), loadIncoming()]);
+    // Respect a tab the user already tapped while the lists were loading.
     const t = new URLSearchParams(window.location.search).get('t');
-    if (t) await openDoc(t);
+    if (state.view) renderView();
+    else if (t) await openDoc(t);
     else setView(state.incoming.length ? 'incoming' : 'desk');
     writeLocalLog().catch(() => {});
     setInterval(() => { if (!document.hidden) loadIncoming().then(() => { if (state.view === 'incoming') renderIncoming(); }).catch(() => {}); }, 60000);
@@ -254,7 +256,7 @@
       mine.length ? q(db.from('routing_logs').select('document_id,created_at')
         .in('document_id', mine.map((d) => d.id)).in('action', ['registered', 'received', 'recalled'])
         .order('id', { ascending: false })) : [],
-      transit.length ? q(db.from('routing_logs').select('id,document_id,from_user_id,actor_id,to_user_id,to_department_id,created_at')
+      transit.length ? q(db.from('routing_logs').select('id,document_id,from_user_id,actor_id,to_user_id,to_department_id,to_external,created_at')
         .in('id', transit.map((d) => d.open_forward_id))) : [],
     ]).catch((e) => { toast(e.message, true); return [[], []]; });
     const since = {};
@@ -262,7 +264,7 @@
 
     $('#desk-body').innerHTML = mine.length ? mine.map((d) => `
       <tr class="clickable" data-open="${esc(d.tracking_no)}">
-        <td class="mono">${esc(d.tracking_no)}</td><td>${esc(d.title)}</td><td class="hide-sm">${esc(typeName(d.document_type_id))}</td>
+        <td class="mono">${esc(d.tracking_no)}</td><td>${esc(d.title)}${d.external_holder ? `<div class="muted small">With ${esc(d.external_holder)} (outside ODTS)</div>` : ''}</td><td class="hide-sm">${esc(typeName(d.document_type_id))}</td>
         <td>${statusChip(d.status)}</td><td class="hide-sm">${prioTag(d.priority)}</td>
         <td>${since[d.id] ? esc(duration(Date.now() - new Date(since[d.id]))) : ''}</td></tr>`).join('')
       : '<tr><td colspan="6" class="empty">No documents on your desk.</td></tr>';
@@ -270,7 +272,8 @@
     const sent = fwds.filter((f) => f.from_user_id === me.id || f.actor_id === me.id);
     $('#sent-body').innerHTML = sent.length ? sent.map((f) => {
       const d = transit.find((x) => x.id === f.document_id);
-      const to = f.to_user_id ? userName(f.to_user_id) : `${deptName(f.to_department_id)} (any)`;
+      const to = f.to_external ? `${f.to_external} (outside ODTS — confirm receipt when delivered)`
+        : f.to_user_id ? userName(f.to_user_id) : `${deptName(f.to_department_id)} (any)`;
       return `<tr class="clickable" data-open="${esc(d.tracking_no)}"><td class="mono">${esc(d.tracking_no)}</td>
         <td>${esc(d.title)}</td><td>${esc(to)}</td><td>${esc(duration(Date.now() - new Date(f.created_at)))}</td></tr>`;
     }).join('') : '<tr><td colspan="4" class="empty">Nothing in transit from you.</td></tr>';
@@ -286,7 +289,8 @@
       && (!s || `${d.tracking_no} ${d.title} ${d.origin} ${d.subject || ''}`.toLowerCase().includes(s)));
   }
   function holderText(d) {
-    return d.status === 'in_transit' ? `In transit → ${deptName(d.current_department_id)}` : userName(d.current_holder_id);
+    if (d.status === 'in_transit') return `In transit → ${d.current_department_id ? deptName(d.current_department_id) : 'outside ODTS'}`;
+    return d.external_holder ? `With ${d.external_holder} (tracked by ${userName(d.current_holder_id)})` : userName(d.current_holder_id);
   }
   function renderAll() {
     const rows = filteredDocs();
@@ -348,6 +352,7 @@
     if (doc.status === 'in_transit') {
       const f = timeline.find((r) => r.id === doc.open_forward_id);
       if (f && (f.to_user_id === me.id || (!f.to_user_id && f.to_department_id === me.department_id))) acts.push('receive');
+      if (f && f.to_external && (f.from_user_id === me.id || f.actor_id === me.id || admin || me.role === 'records_officer')) acts.push('confirm');
       if (f && (f.from_user_id === me.id || f.actor_id === me.id || admin)) acts.push('recall');
     } else if (doc.status !== 'completed' && (doc.current_holder_id === me.id || admin)) {
       acts.push('forward');
@@ -366,8 +371,12 @@
     const to = r.to_user_name || (r.to_department ? `${r.to_department} (anyone in the office)` : '—');
     switch (r.action) {
       case 'registered': return `Registered by ${esc(r.actor_name)}`;
-      case 'forwarded': return `Forwarded by ${esc(r.actor_name)} to ${esc(to)} <span class="tag">${esc(PURPOSE[r.purpose] || '')}</span>`;
-      case 'received': return `Received by ${esc(r.actor_name)} from ${esc(r.from_user_name || '—')}`
+      case 'forwarded': return r.to_external
+        ? `Forwarded by ${esc(r.actor_name)} to ${esc(r.to_external)} <span class="tag">Outside ODTS</span> <span class="tag">${esc(PURPOSE[r.purpose] || '')}</span>`
+        : `Forwarded by ${esc(r.actor_name)} to ${esc(to)} <span class="tag">${esc(PURPOSE[r.purpose] || '')}</span>`;
+      case 'received': return r.ack_method === 'manual'
+        ? `Received by ${esc(r.received_by_name)} (${esc(r.to_external)}) <span class="tag signed" title="Confirmation code ${esc(r.ack_hash)}"><i class="fa-solid fa-check"></i> Confirmed by ${esc(r.actor_name)}</span>`
+        : `Received by ${esc(r.actor_name)} from ${esc(r.from_user_name || '—')}`
         + ` <span class="tag signed" title="Sign-off code ${esc(r.ack_hash)}"><i class="fa-solid fa-check"></i> PIN signed</span>`
         + (r.via === 'qr_scan' ? ' <span class="tag">via QR</span>' : '');
       case 'recalled': return `Recalled by ${esc(r.actor_name)} (not received)`;
@@ -384,7 +393,12 @@
     const end = doc.status === 'completed' ? new Date(timeline[timeline.length - 1]?.created_at) : Date.now();
     const handoffs = timeline.filter((r) => r.action === 'received').length;
     const acts = availableActions(doc, timeline);
-    const holder = doc.status === 'in_transit'
+    const holder = doc.status === 'in_transit' && fwd?.to_external
+      ? `<b>In transit</b> to ${esc(fwd.to_external)} <span class="tag">Outside ODTS</span> — sent by ${esc(fwd.from_user_name || '—')}
+         ${esc(duration(Date.now() - new Date(fwd.created_at)))} ago. The sender confirms receipt once delivered.`
+      : doc.external_holder
+      ? `With <b>${esc(doc.external_holder)}</b> <span class="tag">Outside ODTS</span> · tracked by ${esc(userName(doc.current_holder_id))}`
+      : doc.status === 'in_transit'
       ? `<b>In transit</b> to ${esc(fwd?.to_user_name || `${fwd?.to_department || deptName(doc.current_department_id)} (anyone in the office)`)}
          — sent by ${esc(fwd?.from_user_name || '—')} ${esc(duration(Date.now() - new Date(fwd?.created_at)))} ago`
       : `Held by <b>${esc(userName(doc.current_holder_id))}</b> · ${esc(deptName(doc.current_department_id))}`;
@@ -416,6 +430,7 @@
           ${acts.includes('receive') ? '<button class="btn primary" data-act="receive" type="button"><i class="fa-solid fa-signature"></i> Receive</button>' : ''}
           ${acts.includes('forward') ? '<button class="btn primary" data-act="forward" type="button"><i class="fa-solid fa-share"></i> Forward</button>' : ''}
           ${acts.includes('status') ? '<button class="btn" data-act="status" type="button"><i class="fa-solid fa-flag"></i> Update status</button>' : ''}
+          ${acts.includes('confirm') ? '<button class="btn primary" data-act="confirm" type="button"><i class="fa-solid fa-clipboard-check"></i> Confirm receipt</button>' : ''}
           ${acts.includes('recall') ? '<button class="btn danger" data-act="recall" type="button"><i class="fa-solid fa-rotate-left"></i> Recall</button>' : ''}
           ${acts.includes('attach') ? '<button class="btn" data-act="attach" type="button"><i class="fa-solid fa-paperclip"></i> Add file</button>' : ''}
           <button class="btn" data-act="print" type="button"><i class="fa-solid fa-print"></i> Print QR slip</button>
@@ -444,7 +459,8 @@
             return `<li class="${esc(r.action)} ${p?.current ? 'current' : ''}">
               <div class="when">${esc(fmtDT(r.created_at))}</div>
               <div class="what">${timelineText(r)}</div>
-              ${p ? `<div class="small">${p.current ? '<b>Still holding</b> · ' : ''}At desk: <b>${esc(duration(p.ms))}</b></div>` : ''}
+              ${r.external_received_at ? `<div class="small muted">Date received (per receiving copy): ${esc(fmtDT(r.external_received_at))}</div>` : ''}
+              ${p ? `<div class="small">${p.current ? '<b>Still holding</b> · ' : ''}${r.ack_method === 'manual' ? 'With recipient' : 'At desk'}: <b>${esc(duration(p.ms))}</b></div>` : ''}
               ${r.action === 'received' && transitOf(r) ? `<div class="small muted">In transit: ${esc(transitOf(r))}</div>` : ''}
               ${r.remarks ? `<div class="remarks">${esc(r.remarks)}</div>` : ''}
             </li>`;
@@ -493,31 +509,91 @@
     if (trackingNo) await openDoc(trackingNo);
   }
 
+  // Recipients can be typed. A registered office or person (matched by name
+  // or office code) receives with their PIN; anyone else is logged as an
+  // outside recipient whose receipt the sender confirms later.
+  function resolveRecipient(officeText, personText, holderId) {
+    const o = officeText.trim(); const p = personText.trim();
+    const lo = o.toLowerCase(); const lp = p.toLowerCase();
+    const dept = lo ? state.depts.find((d) => d.is_active && (d.name.toLowerCase() === lo || d.code.toLowerCase() === lo)) : null;
+    if (!o && !p) return { kind: 'none' };
+    if (p) {
+      const matches = state.users.filter((u) => u.is_active && u.id !== holderId && u.full_name.toLowerCase() === lp);
+      const user = dept ? matches.find((u) => u.department_id === dept.id) : (!o ? matches[0] : null);
+      if (user) return { kind: 'user', user };
+      return { kind: 'external', text: [p, o].filter(Boolean).join(', ') };
+    }
+    if (dept) return { kind: 'dept', dept };
+    return { kind: 'external', text: o };
+  }
+
   function openForwardModal(doc) {
     const reqId = uuid();
     const depts = state.depts.filter((d) => d.is_active);
     const m = modal(`Forward ${doc.tracking_no}`, `
-      <div class="field"><label for="fw-dept" class="req">Receiving office</label>
-        <select id="fw-dept" required><option value="">Choose…</option>${depts.map((d) => `<option value="${d.id}">${esc(d.name)}</option>`).join('')}</select></div>
-      <div class="field"><label for="fw-user">Person</label><select id="fw-user"><option value="">Anyone in the office</option></select></div>
+      <div class="field"><label for="fw-office">Office / division</label>
+        <input id="fw-office" type="text" list="fw-office-list" maxlength="150" autocomplete="off" placeholder="Type or pick — e.g. LTID, Legal Division, LGU Tayug">
+        <datalist id="fw-office-list">${depts.map((d) => `<option value="${esc(d.name)}">${esc(d.code)}</option>`).join('')}</datalist></div>
+      <div class="field"><label for="fw-person">Person</label>
+        <input id="fw-person" type="text" list="fw-person-list" maxlength="120" autocomplete="off" placeholder="Leave blank for anyone in the office">
+        <datalist id="fw-person-list"></datalist></div>
+      <div id="fw-hint" class="note info">Type who will receive the document.</div>
       <div class="field"><label for="fw-purpose">Purpose</label>
         <select id="fw-purpose">${Object.entries(PURPOSE).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select></div>
       <div class="field"><label for="fw-remarks">Remarks / instructions</label><textarea id="fw-remarks" maxlength="2000"></textarea></div>`,
     'Forward', async (f) => {
-      const r = await rpc('forward_document', {
+      const r = resolveRecipient($('#fw-office', f).value, $('#fw-person', f).value, doc.current_holder_id);
+      if (r.kind === 'none') throw new Error('Type or choose who will receive the document.');
+      const res = await rpc('forward_document', {
         p_document_id: doc.id, p_expected_version: doc.version,
-        p_to_department_id: Number($('#fw-dept', f).value) || null,
-        p_to_user_id: $('#fw-user', f).value || null,
+        p_to_user_id: r.kind === 'user' ? r.user.id : null,
+        p_to_department_id: r.kind === 'dept' ? r.dept.id : null,
+        p_to_external: r.kind === 'external' ? r.text : null,
         p_purpose: $('#fw-purpose', f).value, p_remarks: $('#fw-remarks', f).value || null,
         p_client_request_id: reqId,
       });
-      await afterChange(r.replayed ? 'Already forwarded.' : 'Forwarded. Status is now In Transit.', doc.tracking_no);
+      await afterChange(res.replayed ? 'Already forwarded.'
+        : r.kind === 'external' ? 'Forwarded outside ODTS. Confirm receipt once delivered.' : 'Forwarded. Status is now In Transit.', doc.tracking_no);
     });
-    $('#fw-dept', m.form).addEventListener('change', (e) => {
-      const id = Number(e.target.value);
-      $('#fw-user', m.form).innerHTML = '<option value="">Anyone in the office</option>' + state.users
-        .filter((u) => u.is_active && u.department_id === id && u.id !== doc.current_holder_id)
-        .map((u) => `<option value="${u.id}">${esc(u.full_name)}${u.position_title ? ` — ${esc(u.position_title)}` : ''}</option>`).join('');
+    const office = $('#fw-office', m.form); const person = $('#fw-person', m.form); const hint = $('#fw-hint', m.form);
+    const update = () => {
+      const lo = office.value.trim().toLowerCase();
+      const dept = state.depts.find((d) => d.name.toLowerCase() === lo || d.code.toLowerCase() === lo);
+      $('#fw-person-list', m.form).innerHTML = state.users
+        .filter((u) => u.is_active && u.id !== doc.current_holder_id && (!dept || u.department_id === dept.id))
+        .map((u) => `<option value="${esc(u.full_name)}">${esc([u.position_title, deptName(u.department_id)].filter(Boolean).join(' · '))}</option>`).join('');
+      const r = resolveRecipient(office.value, person.value, doc.current_holder_id);
+      hint.className = `note ${r.kind === 'external' ? '' : 'info'}`;
+      hint.innerHTML = {
+        none: () => 'Type who will receive the document.',
+        user: () => `<i class="fa-solid fa-circle-check"></i> <b>${esc(r.user.full_name)}</b> (${esc(deptName(r.user.department_id))}) is in ODTS — they receive it with their PIN.`,
+        dept: () => `<i class="fa-solid fa-circle-check"></i> Anyone in <b>${esc(r.dept.name)}</b> can receive it with their PIN.`,
+        external: () => `<i class="fa-solid fa-arrow-up-right-from-square"></i> <b>${esc(r.text)}</b> is not in ODTS. It will be logged as an outside recipient — after delivery, tap <b>Confirm receipt</b> and enter who received it.`,
+      }[r.kind]();
+    };
+    office.addEventListener('input', update);
+    person.addEventListener('input', update);
+    update();
+  }
+
+  function openConfirmModal(doc) {
+    const reqId = uuid();
+    const fwd = state.current.timeline.find((r) => r.id === doc.open_forward_id);
+    modal(`Confirm receipt — ${doc.tracking_no}`, `
+      <p class="small">Sent to <b>${esc(fwd?.to_external)}</b> on ${esc(fmtDT(fwd?.created_at))}.</p>
+      <div class="field"><label for="cf-name" class="req">Received by</label>
+        <input id="cf-name" type="text" maxlength="200" required placeholder="Name of the person who received it"></div>
+      <div class="field"><label for="cf-when">Date &amp; time received (per receiving copy)</label><input id="cf-when" type="datetime-local"></div>
+      <div class="field"><label for="cf-remarks">Remarks</label><textarea id="cf-remarks" maxlength="2000" placeholder="e.g. Receiving copy stamped and filed"></textarea></div>
+      <div class="note info">Leave the date blank to use the current time. This is recorded under your name.</div>`,
+    'Confirm receipt', async (f) => {
+      const when = $('#cf-when', f).value;
+      await rpc('confirm_external_receipt', {
+        p_document_id: doc.id, p_received_by_name: $('#cf-name', f).value,
+        p_received_at: when ? `${when}:00+08:00` : null,
+        p_remarks: $('#cf-remarks', f).value || null, p_client_request_id: reqId,
+      });
+      await afterChange('Receipt confirmed.', doc.tracking_no);
     });
   }
 
@@ -762,7 +838,7 @@
     const head = ['Tracking No', 'Registered', 'Title', 'Type', 'Origin', 'Priority', 'Status', 'Current holder',
       'Current office', 'Due date', 'Last update', 'Files'];
     const rows = docs.map((d) => [d.tracking_no, fmtDT(d.registered_at), d.title, typeName(d.document_type_id), d.origin,
-      d.priority, STATUS[d.status], d.status === 'in_transit' ? 'In transit' : userName(d.current_holder_id),
+      d.priority, STATUS[d.status], holderText(d),
       deptName(d.current_department_id), d.due_date || '', fmtDT(d.updated_at),
       files.filter((f) => f.document_id === d.id).map((f) => f.relative_path || f.external_url).join(' | ')]);
     return `﻿${[head, ...rows].map((r) => r.map(csvCell).join(',')).join('\r\n')}\r\n`;
@@ -835,7 +911,8 @@
       <td>${u.is_active ? 'Active' : '<span class="muted">Inactive</span>'}</td>
       <td style="white-space:nowrap"><button class="btn sm" type="button" data-edit-user="${esc(u.id)}">Edit</button>
         <button class="btn sm danger" type="button" data-reset-pin="${esc(u.id)}">Reset PIN</button></td></tr>`).join('');
-    $('#dept-list').innerHTML = state.depts.map((d) => `<li><b>${esc(d.code)}</b> — ${esc(d.name)}${d.is_active ? '' : ' (inactive)'}</li>`).join('');
+    $('#dept-list').innerHTML = state.depts.map((d) => `<li style="margin:4px 0"><b>${esc(d.code)}</b> — ${esc(d.name)}${d.is_active ? '' : ' <span class="muted">(inactive)</span>'}
+      <button class="btn sm" type="button" data-edit-dept="${d.id}">Edit</button></li>`).join('');
     $('#type-list').innerHTML = state.types.map((t) => `<li><b>${esc(t.code)}</b> — ${esc(t.name)}</li>`).join('');
   }
   async function adminReload(msg) {
@@ -903,7 +980,7 @@
 
     // Delegated buttons inside rendered content
     document.addEventListener('click', async (e) => {
-      const t = e.target.closest('[data-open],[data-receive],[data-act],[data-action],[data-print-new],[data-edit-user],[data-reset-pin]');
+      const t = e.target.closest('[data-open],[data-receive],[data-act],[data-action],[data-print-new],[data-edit-user],[data-reset-pin],[data-edit-dept]');
       if (!t || t.closest('.modal')) return;
       if (t.dataset.receive) return openReceiveModal(t.dataset.receive);
       if (t.dataset.open) return openDoc(t.dataset.open);
@@ -914,6 +991,19 @@
         Object.entries({ '#u-email': u.email, '#u-name': u.full_name, '#u-dept': u.department_id, '#u-role': u.role,
           '#u-position': u.position_title || '', '#u-active': String(u.is_active) }).forEach(([s, v]) => { $(s).value = v; });
         $('#u-email').scrollIntoView({ behavior: 'smooth', block: 'center' });
+        return;
+      }
+      if (t.dataset.editDept) {
+        const d = state.depts.find((x) => String(x.id) === t.dataset.editDept);
+        modal(`Edit office ${d.code}`, `
+          <div class="field"><label for="ed-code" class="req">Code</label><input id="ed-code" type="text" maxlength="15" required value="${esc(d.code)}"></div>
+          <div class="field"><label for="ed-name" class="req">Name</label><input id="ed-name" type="text" maxlength="150" required value="${esc(d.name)}"></div>
+          <div class="field"><label for="ed-active">Status</label><select id="ed-active"><option value="true"${d.is_active ? ' selected' : ''}>Active</option><option value="false"${d.is_active ? '' : ' selected'}>Inactive (hidden from lists)</option></select></div>`,
+        'Save', async (f) => {
+          await q(db.from('departments').update({ code: $('#ed-code', f).value.trim().toUpperCase(), name: $('#ed-name', f).value.trim(),
+            is_active: $('#ed-active', f).value === 'true' }).eq('id', d.id));
+          await adminReload('Office updated.');
+        });
         return;
       }
       if (t.dataset.resetPin) {
@@ -931,6 +1021,7 @@
         forward: () => openForwardModal(doc),
         status: () => openStatusModal(doc),
         recall: () => openRecallModal(doc),
+        confirm: () => openConfirmModal(doc),
         attach: () => openAttachModal(doc),
         print: () => printSlip(doc),
       }[t.dataset.act] || (() => {}))();
